@@ -1,0 +1,720 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Magical Christmas Night</title>
+
+<style>
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    background: #02030b;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+}
+
+canvas {
+    height: 100vh;
+    width: auto;
+    max-width: 100vw;
+    object-fit: contain;
+    background: #02030b;
+}
+</style>
+</head>
+
+<body>
+
+<canvas id="christmas"></canvas>
+
+<script>
+
+const canvas = document.getElementById("christmas");
+const ctx = canvas.getContext("2d");
+
+const W = 450;
+const H = 800;
+
+canvas.width = W;
+canvas.height = H;
+
+let frame = 0;
+let flightFrame = 0;
+
+// ==================================
+// STARS
+// ==================================
+
+const stars = [];
+
+for (let i = 0; i < 180; i++) {
+    stars.push({
+        x: Math.random() * W,
+        y: Math.random() * 620,
+        size: Math.random() * 2 + 0.5,
+        speed: Math.random() * 0.04 + 0.01,
+        phase: Math.random() * 6.28
+    });
+}
+
+// ==================================
+// BACKGROUND
+// ==================================
+
+function background() {
+
+    const gradient = ctx.createLinearGradient(0, 0, 0, H);
+
+    gradient.addColorStop(0, "#02030c");
+    gradient.addColorStop(0.55, "#080b20");
+    gradient.addColorStop(1, "#10172c");
+
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, W, H);
+}
+
+// ==================================
+// TWINKLING STARS
+// ==================================
+
+function drawStars() {
+
+    stars.forEach(s => {
+
+        const alpha = 0.35 +
+            Math.abs(Math.sin(frame * s.speed + s.phase)) * 0.65;
+
+        ctx.globalAlpha = alpha;
+
+        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = "#a7c8ff";
+        ctx.shadowBlur = 8;
+
+        ctx.fillRect(s.x, s.y, s.size, s.size);
+    });
+
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+}
+
+// ==================================
+// GLOWING MOON
+// ==================================
+
+function drawMoon() {
+
+    const x = 315;
+    const y = 125;
+
+    ctx.save();
+
+    ctx.shadowColor = "#fff3bd";
+    ctx.shadowBlur = 35;
+
+    const moon = ctx.createRadialGradient(
+        x - 15, y - 15, 3,
+        x, y, 45
+    );
+
+    moon.addColorStop(0, "#ffffff");
+    moon.addColorStop(0.6, "#f5eacb");
+    moon.addColorStop(1, "#b9b2a0");
+
+    ctx.fillStyle = moon;
+
+    ctx.beginPath();
+    ctx.arc(x, y, 38, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+
+    ctx.fillStyle = "rgba(120,110,95,0.18)";
+
+    ctx.beginPath();
+    ctx.arc(x - 13, y - 8, 6, 0, 7);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(x + 13, y + 12, 8, 0, 7);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(x + 7, y - 17, 4, 0, 7);
+    ctx.fill();
+
+    ctx.restore();
+}
+
+// ==================================
+// PIXEL DRAWING
+// ==================================
+
+function rect(x, y, w, h, color, glow = 0) {
+
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = glow;
+
+    ctx.fillRect(x, y, w, h);
+
+    ctx.shadowBlur = 0;
+}
+
+// ==================================
+// REINDEER
+// ==================================
+
+function drawReindeer(x, y) {
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Antlers
+    rect(35, -45, 5, 22, "#d9a46e", 5);
+    rect(24, -45, 5, 13, "#d9a46e", 4);
+    rect(45, -48, 5, 14, "#d9a46e", 4);
+    rect(19, -54, 5, 5, "#d9a46e");
+    rect(45, -57, 5, 5, "#d9a46e");
+
+    // Ears
+    rect(20, -28, 12, 9, "#a75c32");
+    rect(48, -29, 11, 9, "#a75c32");
+
+    // Head
+    rect(30, -28, 29, 29, "#b66c3d", 5);
+    rect(48, -13, 18, 15, "#d99b5c");
+
+    // Eyes
+    rect(48, -20, 5, 5, "#ffffff");
+    rect(49, -20, 2, 4, "#111111");
+
+    // Red nose
+    rect(64, -5, 8, 7, "#ff4545", 12);
+
+    // Body
+    rect(4, 0, 60, 30, "#9a542e", 4);
+    rect(12, 5, 39, 17, "#c17b46");
+
+    // Legs
+    const legMove = Math.sin(frame * 0.22) * 3;
+
+    rect(13, 26 + legMove, 7, 22, "#744126");
+    rect(45, 26 - legMove, 7, 22, "#744126");
+
+    rect(10, 44 + legMove, 12, 5, "#332019");
+    rect(42, 44 - legMove, 12, 5, "#332019");
+
+    // Saddle
+    rect(12, -5, 28, 9, "#a92c30");
+    rect(12, -7, 28, 3, "#ffd74b");
+
+    // Harness
+    ctx.strokeStyle = "#f7d65a";
+    ctx.lineWidth = 2;
+
+    ctx.beginPath();
+    ctx.moveTo(3, 7);
+    ctx.lineTo(-28, 28);
+    ctx.stroke();
+
+    ctx.restore();
+}
+
+// ==================================
+// SANTA
+// ==================================
+
+function drawSanta(x, y) {
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Santa hat
+    rect(16, 0, 35, 9, "#e82432", 7);
+    rect(24, -12, 26, 13, "#ed2738", 7);
+    rect(33, -21, 18, 12, "#ed2738", 7);
+    rect(43, -27, 10, 8, "#ed2738", 5);
+
+    rect(13, 0, 43, 7, "#ffffff", 5);
+    rect(45, -29, 9, 9, "#ffffff", 7);
+
+    // Face
+    rect(22, 8, 28, 24, "#f2b18b", 3);
+    rect(16, 16, 8, 9, "#f2b18b");
+
+    // Beard
+    rect(18, 25, 35, 15, "#ffffff", 5);
+    rect(24, 35, 24, 7, "#ffffff", 4);
+
+    // Eyes
+    rect(28, 15, 4, 4, "#151515");
+    rect(42, 15, 4, 4, "#151515");
+
+    // Suit
+    rect(10, 39, 51, 32, "#d91f31", 8);
+    rect(7, 42, 7, 27, "#f4eeee");
+    rect(58, 42, 7, 27, "#f4eeee");
+
+    // Belt
+    rect(10, 63, 51, 7, "#222222");
+    rect(32, 62, 9, 9, "#ffdf53", 5);
+
+    // Arms
+    rect(0, 44, 15, 9, "#d91f31");
+    rect(0, 48, 9, 8, "#ffffff");
+
+    rect(56, 42, 16, 8, "#d91f31");
+    rect(68, 42, 9, 9, "#f2b18b");
+
+    ctx.restore();
+}
+
+// ==================================
+// SLEIGH
+// ==================================
+
+function drawSleigh(x, y) {
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Shadow
+    ctx.globalAlpha = 0.25;
+    rect(5, 80, 145, 7, "#000000");
+    ctx.globalAlpha = 1;
+
+    // Main body
+    rect(0, 45, 145, 33, "#a91427", 15);
+    rect(9, 36, 123, 16, "#ed2939", 12);
+
+    // Golden borders
+    rect(8, 34, 123, 5, "#ffdb4b", 12);
+    rect(0, 73, 145, 5, "#ffd52e", 12);
+
+    // Decoration
+    rect(20, 54, 95, 5, "#ffcb45");
+    rect(18, 64, 105, 4, "#ffcb45");
+
+    // Curved front
+    ctx.strokeStyle = "#ffdc4c";
+    ctx.lineWidth = 5;
+    ctx.shadowColor = "#ffca36";
+    ctx.shadowBlur = 13;
+
+    ctx.beginPath();
+    ctx.moveTo(130, 75);
+    ctx.quadraticCurveTo(172, 82, 155, 96);
+    ctx.quadraticCurveTo(145, 103, 123, 97);
+    ctx.stroke();
+
+    // Bottom runners
+    ctx.lineWidth = 3;
+
+    ctx.beginPath();
+    ctx.moveTo(-10, 91);
+    ctx.quadraticCurveTo(65, 105, 150, 93);
+    ctx.stroke();
+
+    // Handle
+    ctx.beginPath();
+    ctx.moveTo(0, 45);
+    ctx.lineTo(-13, 27);
+    ctx.stroke();
+
+    // Santa
+    drawSanta(25, -15);
+
+    // Seat
+    rect(17, 29, 70, 6, "#ffdf59");
+
+    ctx.restore();
+}
+
+// ==================================
+// GOLDEN REINS
+// ==================================
+
+function drawReins(sx, sy, rx, ry) {
+
+    ctx.save();
+
+    ctx.strokeStyle = "#fbd64d";
+    ctx.lineWidth = 2.5;
+
+    ctx.shadowColor = "#ffd94d";
+    ctx.shadowBlur = 12;
+
+    ctx.beginPath();
+
+    ctx.moveTo(sx, sy);
+
+    ctx.quadraticCurveTo(
+        sx + 55,
+        sy - 38,
+        rx,
+        ry + 10
+    );
+
+    ctx.stroke();
+
+    ctx.restore();
+}
+
+// ==================================
+// GOLDEN PARTICLES
+// ==================================
+
+const particles = [];
+
+function createParticles(x, y) {
+
+    for (let i = 0; i < 3; i++) {
+
+        particles.push({
+
+            x: x + Math.random() * 30,
+            y: y + Math.random() * 20,
+
+            vx: -Math.random() * 2 - 0.5,
+            vy: Math.random() * 1.5 - 0.75,
+
+            life: 1,
+            size: Math.random() * 3 + 1
+        });
+    }
+}
+
+function drawParticles() {
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+
+        let p = particles[i];
+
+        p.x += p.vx;
+        p.y += p.vy;
+
+        p.life -= 0.012;
+
+        ctx.globalAlpha = Math.max(0, p.life);
+
+        ctx.fillStyle = "#ffd84b";
+        ctx.shadowColor = "#ffb82e";
+        ctx.shadowBlur = 12;
+
+        ctx.fillRect(p.x, p.y, p.size, p.size);
+
+        if (p.life <= 0) {
+            particles.splice(i, 1);
+        }
+    }
+
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+}
+
+// ==================================
+// FIREWORKS
+// ==================================
+
+const fireworks = [];
+
+function createFirework() {
+
+    if (Math.random() < 0.025) {
+
+        const x = Math.random() * W;
+        const y = 180 + Math.random() * 250;
+
+        for (let i = 0; i < 35; i++) {
+
+            const angle = Math.PI * 2 * i / 35;
+            const speed = Math.random() * 2 + 1;
+
+            fireworks.push({
+
+                x, y,
+
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed,
+
+                life: 1,
+
+                color: [
+                    "#ffdc55",
+                    "#ff477e",
+                    "#63eaff",
+                    "#b87aff",
+                    "#ffffff"
+                ][Math.floor(Math.random() * 5)]
+            });
+        }
+    }
+}
+
+function drawFireworks() {
+
+    createFirework();
+
+    for (let i = fireworks.length - 1; i >= 0; i--) {
+
+        let p = fireworks[i];
+
+        p.x += p.vx;
+        p.y += p.vy;
+
+        p.vy += 0.025;
+        p.life -= 0.014;
+
+        ctx.globalAlpha = Math.max(0, p.life);
+
+        ctx.fillStyle = p.color;
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 10;
+
+        ctx.fillRect(p.x, p.y, 3, 3);
+
+        if (p.life <= 0) {
+            fireworks.splice(i, 1);
+        }
+    }
+
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+}
+
+// ==================================
+// MOUNTAINS
+// ==================================
+
+function drawMountains() {
+
+    ctx.save();
+
+    // Back mountains
+    ctx.beginPath();
+    ctx.moveTo(0, 665);
+
+    for (let x = 0; x <= W; x += 5) {
+
+        let y = 650 +
+            Math.sin(x * 0.025) * 15 +
+            Math.sin(x * 0.055) * 12;
+
+        ctx.lineTo(x, y);
+    }
+
+    ctx.lineTo(W, H);
+    ctx.lineTo(0, H);
+    ctx.closePath();
+
+    ctx.fillStyle = "#111a35";
+
+    ctx.shadowColor = "#6574a5";
+    ctx.shadowBlur = 15;
+
+    ctx.fill();
+
+    // Snow outline
+    ctx.beginPath();
+    ctx.moveTo(0, 665);
+
+    for (let x = 0; x <= W; x += 5) {
+
+        let y = 650 +
+            Math.sin(x * 0.025) * 15 +
+            Math.sin(x * 0.055) * 12;
+
+        ctx.lineTo(x, y);
+    }
+
+    ctx.strokeStyle = "#aab5df";
+    ctx.lineWidth = 2;
+    ctx.shadowBlur = 12;
+
+    ctx.stroke();
+
+    ctx.restore();
+}
+
+// ==================================
+// SNOWFALL
+// ==================================
+
+const snow = [];
+
+for (let i = 0; i < 90; i++) {
+
+    snow.push({
+
+        x: Math.random() * W,
+        y: Math.random() * H,
+
+        size: Math.random() * 2 + 0.5,
+        speed: Math.random() * 1.2 + 0.3
+    });
+}
+
+function drawSnow() {
+
+    ctx.fillStyle = "#ffffff";
+
+    snow.forEach(s => {
+
+        s.y += s.speed;
+
+        s.x += Math.sin(frame * 0.02 + s.y) * 0.25;
+
+        if (s.y > H) {
+
+            s.y = -5;
+            s.x = Math.random() * W;
+        }
+
+        ctx.globalAlpha = 0.7;
+
+        ctx.fillRect(s.x, s.y, s.size, s.size);
+    });
+
+    ctx.globalAlpha = 1;
+}
+
+// ==================================
+// MAIN ANIMATION
+// ==================================
+
+function animate() {
+
+    frame++;
+    flightFrame++;
+
+    background();
+
+    drawStars();
+    drawMoon();
+    drawFireworks();
+
+    // --------------------------------
+    // SANTA MOVEMENT CONTROL
+    // --------------------------------
+
+    const BOUNCE_DURATION = 200;
+
+    let bounce = 0;
+
+    // Exactly 4 complete up-down bounces
+    if (flightFrame <= BOUNCE_DURATION) {
+
+        bounce = Math.sin(
+            (flightFrame / 50) * Math.PI * 2
+        ) * 22;
+    }
+
+    // Slow movement during bouncing
+    const initialX = 25 + Math.min(
+        flightFrame,
+        BOUNCE_DURATION
+    ) * 0.45;
+
+    // Fast straight flight after 4 bounces
+    const straightFrames = Math.max(
+        0,
+        flightFrame - BOUNCE_DURATION
+    );
+
+    const flyX = initialX + straightFrames * 1.6;
+
+    // Very slight natural floating after bouncing
+    const gentleFlight =
+        flightFrame > BOUNCE_DURATION
+        ? Math.sin(frame * 0.025) * 2
+        : 0;
+
+    const flyY = 390 + bounce + gentleFlight;
+
+    // --------------------------------
+    // REINDEER POSITION
+    // --------------------------------
+
+    const reindeerX = flyX + 210;
+    const reindeerY = flyY + 18;
+
+    // Reins
+    drawReins(
+        flyX + 130,
+        flyY + 38,
+        reindeerX + 12,
+        reindeerY + 18
+    );
+
+    // Reindeer
+    drawReindeer(reindeerX, reindeerY);
+
+    // Santa's sleigh
+    drawSleigh(flyX, flyY);
+
+    // Particle trail
+    if (frame % 2 === 0) {
+        createParticles(
+            flyX - 5,
+            flyY + 75
+        );
+    }
+
+    drawParticles();
+
+    // Mountains
+    drawMountains();
+
+    // Snow
+    drawSnow();
+
+    // --------------------------------
+    // CHRISTMAS GREETING
+    // --------------------------------
+
+    ctx.textAlign = "center";
+
+    ctx.font = "bold 23px monospace";
+
+    ctx.shadowColor = "#ffcf47";
+    ctx.shadowBlur = 15;
+
+    ctx.fillStyle = "#ffe58a";
+
+    ctx.fillText(
+        "MERRY CHRISTMAS",
+        W / 2,
+        745
+    );
+
+    ctx.shadowBlur = 0;
+
+    // --------------------------------
+    // RESTART FLIGHT AFTER EXIT
+    // --------------------------------
+
+    if (flyX > W + 180) {
+
+        flightFrame = 0;
+    }
+
+    requestAnimationFrame(animate);
+}
+
+// START ANIMATION
+animate();
+
+</script>
+
+</body>
+</html>
