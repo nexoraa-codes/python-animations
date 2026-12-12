@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Koi Dance</title>
+<style>
+  html,body{margin:0;height:100%;background:#02080f;overflow:hidden;user-select:none}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #ui{pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="ui"></canvas>
+<script>
+
+const TAU = Math.PI * 2;
+const cv = document.getElementById('gl');
+const gl = cv.getContext('webgl', { antialias: true, alpha: false, preserveDrawingBuffer: true });
+const ui = document.getElementById('ui');
+const ctx = ui.getContext('2d');
+
+let _s = 20261212;
+function rand() { _s = (_s * 1664525 + 1013904223) >>> 0; return _s / 4294967296; }
+const rnd = (a, b) => a + rand() * (b - a);
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const smooth = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); };
+const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const LIGHT = norm([-0.35, 0.85, 0.40]);
+
+const FISH = [], HAIR = [], WORLD = [], DUST = [];
+// fish buffer layout: aPos(s, lat, vert), aCol(r,g,b), aMeta(fishId, finWeight, seed, size)
+function putFish(s, lat, vert, c, id, fin, seed, sz) {
+  FISH.push(s, lat, vert, c[0], c[1], c[2], id, fin, seed, sz);
+}
+function putHair(s, lat, vert, c, id, fin, seed, tip) {
+  HAIR.push(s, lat, vert, c[0], c[1], c[2], id, fin, seed, tip);
+}
+function putWorld(arr, p, c, seed, sz) {
+  arr.push(p[0], p[1], p[2], c[0], c[1], c[2], 0, 0, seed, sz);
+}
+
+const PAL_WHITE = {
+  base:   [0.95, 0.96, 0.99],
+  belly:  [0.74, 0.82, 0.92],
+  accent: [1.00, 0.72, 0.56],   // soft pearl-peach koi crown/patch
+  fin:    [0.88, 0.94, 1.00],
+  eye:    [0.05, 0.06, 0.10],
+};
+const PAL_BROWN = {
+  base:   [0.18, 0.10, 0.06],   // deep warm espresso brown
+  belly:  [0.09, 0.05, 0.03],   // dark obsidian shadow
+  accent: [0.84, 0.52, 0.22],   // warm amber-caramel koi markings
+  fin:    [0.52, 0.34, 0.18],   // bronze-amber translucent veil fins
+  rim:    [0.96, 0.74, 0.40],   // sunlit gold rim so dark fish pops against water
+  eye:    [0.95, 0.82, 0.48],   // warm gold-rimmed dark eye
+};
+
+function bodyWidth(s) {
+  if (s > 0.64) return 0;
+  const u = s / 0.64;
+  if (u < 0.22) return 0.155 * Math.sqrt(u / 0.22);
+  return 0.155 * Math.pow(Math.max(0, 1 - (u - 0.22) / 0.78), 0.76) * 0.9 + 0.020 * (1 - u);
+}
+
+function buildKoi(fishId, pal) {
+  const isBrown = fishId === 1;
+
+  // 1. Sculpted 3D body shell (s: 0 nose -> 0.64 tail peduncle)
+  for (let i = 0; i < 24000; i++) {
+    const s = Math.pow(rand(), 0.92) * 0.635;
+    const w = bodyWidth(s);
+    const h = w * 1.08;
+    const th = rnd(0, TAU);
+    const lat = w * Math.cos(th);
+    const vert = h * Math.sin(th) * (Math.sin(th) > 0 ? 1.0 : 0.78);
+    const ny = Math.cos(th), nz = Math.sin(th);
+    const diff = Math.max(0, ny * LIGHT[0] + nz * LIGHT[2] + 0.35);
+
+    // koi organic mottling patches along dorsal back
+    const patch = Math.sin(s * 17.0 + fishId * 2.1) * Math.cos(th * 1.4 - s * 5.0);
+    let col = mix3(pal.belly, pal.base, smooth(-0.4, 0.6, nz));
+    if (nz > -0.1 && patch > (isBrown ? 0.12 : 0.38)) {
+      col = mix3(col, pal.accent, smooth(0.15, 0.65, patch) * (isBrown ? 0.85 : 0.55));
+    }
+    // delicate scale shimmer & rim highlight
+    const scale = 0.90 + 0.14 * Math.sin(s * 110.0 + th * 6.0);
+    const rim = Math.pow(1 - Math.abs(nz), 2.2) * (isBrown ? 0.45 : 0.15);
+    let sh = (0.34 + 0.78 * diff) * scale * rnd(0.88, 1.12);
+    if (isBrown) col = mix3(col, pal.rim, rim * 0.65);
+    col = col.map(v => Math.min(1, v * sh));
+    if (rand() < 0.03) col = col.map(v => Math.min(1, v * 1.35));
+
+    putFish(s, lat, vert, col, fishId, 0.0, rand(), rnd(0.95, 1.25));
+  }
+
+  // 2. Glossy Eyes
+  for (const side of [-1, 1]) {
+    const es = 0.072, elat = side * 0.095, evert = 0.048;
+    for (let i = 0; i < 240; i++) {
+      const a = rnd(0, TAU), b = rnd(-1, 1), q = Math.sqrt(1 - b * b), rr = 0.020;
+      const isRing = q > 0.78;
+      const col = isRing ? (isBrown ? pal.rim : [0.75, 0.84, 0.96]) : [0.03, 0.03, 0.05];
+      putFish(es + rr * b * 0.4, elat + rr * q * Math.cos(a) * 0.5, evert + rr * q * Math.sin(a), col, fishId, 0.0, rand(), 1.1);
+    }
+  }
+
+  // 3. Flowing Butterfly Pectoral Fins (left & right)
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 6500; i++) {
+      const u = Math.pow(rand(), 0.75);          // 0 attached to shoulder -> 1 outer silk tip
+      const v = rnd(0, 1);                       // 0 front edge -> 1 trailing edge
+      const s = 0.17 + 0.24 * v + 0.16 * u;
+      const span = (0.09 + 0.28 * u) * (0.65 + 0.35 * Math.sin(v * Math.PI * 0.85));
+      const lat = side * (bodyWidth(0.20) * 0.75 + span);
+      const vert = -0.04 - 0.04 * u + 0.03 * Math.sin(v * Math.PI * 3.0) * u;
+      const ray = 0.5 + 0.5 * Math.cos(v * 38.0);
+      let col = mix3(pal.base, pal.fin, 0.4 + 0.6 * u);
+      if (isBrown) col = mix3(col, pal.rim, smooth(0.45, 1.0, u) * 0.75);
+      col = col.map(c => Math.min(1, c * (0.72 + 0.36 * ray) * (1 - 0.2 * u)));
+      putFish(s, lat, vert, col, fishId, u, rand(), rnd(0.85, 1.2));
+      if (i % 14 === 0 && u > 0.65) {
+        const seed = rand();
+        putHair(s, lat, vert, col, fishId, u, seed, 0);
+        putHair(s + 0.04, lat + side * 0.03, vert, isBrown ? pal.rim : pal.fin, fishId, u * 1.2, seed, 1);
+      }
+    }
+  }
+
+  // 4. Dorsal Fin Ribbon along the back
+  for (let i = 0; i < 3800; i++) {
+    const v = rand();                            // along spine 0.24 -> 0.56
+    const u = Math.pow(rand(), 0.8);             // height
+    const s = 0.24 + 0.33 * v;
+    const hBase = bodyWidth(s) * 0.95;
+    const finH = (0.04 + 0.13 * Math.sin(Math.PI * Math.pow(v, 0.7))) * u;
+    const lat = 0.025 * Math.sin(v * 14.0) * u;
+    const vert = hBase + finH;
+    let col = mix3(pal.accent, pal.fin, 0.35 + 0.65 * u);
+    if (isBrown) col = mix3(col, pal.rim, smooth(0.4, 1.0, u) * 0.7);
+    putFish(s, lat, vert, col.map(c => Math.min(1, c * (0.75 + 0.3 * Math.cos(v * 34)))), fishId, 0.6 * u, rand(), 1.0);
+  }
+
+  // 5. Lush Twin Flowing Veil Tail (s: 0.61 -> 1.06)
+  for (const lobe of [-1, 1]) {
+    for (let i = 0; i < 9500; i++) {
+      const u = Math.pow(rand(), 0.78);          // 0 root -> 1 silk tail tip
+      const v = rnd(-1, 1);
+      const s = 0.61 + 0.45 * u;
+      const spread = 0.02 + 0.19 * Math.pow(u, 0.85);
+      const lat = lobe * spread * (0.65 + 0.35 * v) + 0.03 * Math.sin(u * 9.0 + v * 2.0) * u;
+      const vert = lobe * 0.06 * u + v * 0.12 * Math.pow(u, 0.75);
+      const ray = 0.5 + 0.5 * Math.cos(v * 26.0);
+      let col = mix3(pal.base, pal.fin, smooth(0.05, 0.85, u));
+      if (isBrown) col = mix3(col, pal.rim, smooth(0.35, 1.0, u) * 0.82);
+      else col = mix3(col, pal.accent, (1 - smooth(0.0, 0.35, u)) * 0.45);
+      col = col.map(c => Math.min(1, c * (0.72 + 0.38 * ray) * (1 - 0.15 * u)));
+      putFish(s, lat, vert, col, fishId, 0.45 + 0.85 * u, rand(), rnd(0.85, 1.25));
+      if (i % 12 === 0 && u > 0.72) {
+        const seed = rand();
+        putHair(s, lat, vert, col, fishId, 0.5 + u, seed, 0);
+        putHair(s + 0.05, lat + lobe * 0.03, vert, isBrown ? pal.rim : pal.fin, fishId, 0.6 + u * 1.1, seed, 1);
+      }
+    }
+  }
+}
+
+function buildPond() {
+  buildKoi(0, PAL_WHITE);
+  buildKoi(1, PAL_BROWN);
+
+  // Subtle floating lily pads in quiet outer corners (leaving Yin-Yang center open)
+  const pads = [
+    { cx: -1.65, cz: -1.25, R: 0.38, gap: 0.7 },
+    { cx: -1.28, cz: -1.55, R: 0.25, gap: 1.4 },
+    { cx:  1.62, cz:  1.22, R: 0.36, gap: 3.8 },
+    { cx:  1.25, cz:  1.52, R: 0.24, gap: 4.5 },
+  ];
+  for (const pad of pads) {
+    for (let i = 0; i < 950; i++) {
+      const a = rnd(0, TAU);
+      if (Math.abs(Math.atan2(Math.sin(a - pad.gap), Math.cos(a - pad.gap))) < 0.22) continue;
+      const r = pad.R * Math.sqrt(rand());
+      const rim = smooth(0.82, 1.0, r / pad.R);
+      const col = mix3([0.04, 0.20, 0.14], [0.14, 0.42, 0.26], r / pad.R * 0.7 + 0.3 * rand());
+      const c2 = mix3(col, [0.34, 0.58, 0.34], rim * 0.7);
+      putWorld(WORLD, [pad.cx + r * Math.cos(a), -0.02, pad.cz + r * Math.sin(a)], c2.map(v => v * 0.82), rand(), 1.05);
+    }
+  }
+
+  // Soft glowing water dust & golden pond fireflies/sparks
+  for (let i = 0; i < 520; i++) {
+    const p = [rnd(-2.4, 2.4), rnd(-0.22, 0.35), rnd(-2.2, 2.2)];
+    const col = i % 3 === 0 ? [0.98, 0.84, 0.52] : [0.45, 0.86, 0.94];
+    putWorld(DUST, p, col, rand(), rnd(0.8, 2.2));
+  }
+}
+buildPond();
+
+const VS = `
+attribute vec3 aPos, aCol; attribute vec4 aMeta;
+uniform mat3 uR; uniform float uT, uF, uAsp, uPs, uAlpha, uMode;
+varying vec4 vC; varying float vMode;
+void main(){
+  vMode = uMode;
+  float seed = aMeta.z, sz = aMeta.w;
+  vec3 wp;
+  if (uMode < 1.5) {
+    // 0: fish points, 1: fin hair tips (sz=1 for tip)
+    float s = aPos.x, lat = aPos.y, vert = aPos.z;
+    float id = aMeta.x, fin = aMeta.y;
+    float R_orb = 0.86;
+    float L_fish = 1.52;
+    float theta0 = uT * 0.44 + id * 3.14159265;
+    // bend spine gracefully along circle, pulling head slightly inward toward partner
+    float headIn = -0.16 * (1.0 - smoothstep(0.0, 0.36, s));
+    float theta = theta0 - s * (L_fish / R_orb) * 0.86;
+    // organic S-wave swimming undulation traveling from nose to tail
+    float amp = 0.015 + 0.16 * pow(s, 1.45) + 0.045 * fin;
+    float wave = amp * sin(uT * 3.8 - s * 5.6 + id * 3.14159);
+    float finFlutter = (uMode > 0.5 ? sz : 0.0) * 0.025 * sin(uT * 5.2 + seed * 30.0);
+    float r = R_orb + headIn + lat + wave + finFlutter;
+    float y = vert + 0.025 * sin(uT * 2.2 + s * 3.0 + id * 3.14159) + 0.02 * fin * cos(uT * 4.4 + seed * 20.0);
+    wp = vec3(r * cos(theta), y, r * sin(theta));
+  } else if (uMode < 2.5) {
+    // lily pads in world water plane
+    wp = aPos + vec3(0.015 * sin(uT * 0.9 + seed * 12.0), 0.01 * sin(uT * 1.4 + seed * 8.0), 0.015 * cos(uT * 0.8 + seed * 10.0));
+  } else {
+    // floating aqua & golden water motes
+    wp = aPos + vec3(0.10 * sin(uT * 0.5 + seed * 25.0), 0.06 * cos(uT * 0.7 + seed * 19.0), 0.10 * cos(uT * 0.45 + seed * 21.0));
+  }
+  vec3 q = uR * wp;
+  float w = 5.2 - q.z;
+  gl_Position = vec4(q.x * uF / uAsp, (q.y - 0.05) * uF, (-q.z * 0.15) * w, w);
+  float ptMul = (uMode > 2.5) ? (1.8 * sz) : sz;
+  gl_PointSize = (uPs * ptMul) * 5.2 / w;
+  float alpha = (uMode > 2.5) ? uAlpha * (0.35 + 0.65 * sin(uT * 1.7 + seed * 40.0)) : uAlpha * (uMode > 0.5 && uMode < 1.5 ? (1.0 - 0.5 * sz) : 1.0);
+  vC = vec4(aCol, alpha);
+}`;
+const FS = `
+precision mediump float;
+varying vec4 vC; varying float vMode;
+void main(){
+  if (vMode > 0.5 && vMode < 1.5) {
+    gl_FragColor = vC;
+  } else if (vMode > 2.5) {
+    float r = length(gl_PointCoord - 0.5) * 2.0;
+    if (r > 1.0) discard;
+    gl_FragColor = vec4(vC.rgb, vC.a * pow(1.0 - r, 2.2));
+  } else {
+    vec2 d = gl_PointCoord - 0.5;
+    if (dot(d, d) > 0.25) discard;
+    gl_FragColor = vC;
+  }
+}`;
+
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+const loc = {}; for (const n of ['aPos', 'aCol', 'aMeta']) loc[n] = gl.getAttribLocation(prog, n);
+const U = {}; for (const n of ['uR', 'uT', 'uF', 'uAsp', 'uPs', 'uAlpha', 'uMode']) U[n] = gl.getUniformLocation(prog, n);
+
+function buf(arr) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW); return { b, n: arr.length / 10 }; }
+const B = { fish: buf(FISH), hair: buf(HAIR), world: buf(WORLD), dust: buf(DUST) };
+function bind(o) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, o.b); const S = 40;
+  gl.enableVertexAttribArray(loc.aPos);  gl.vertexAttribPointer(loc.aPos,  3, gl.FLOAT, false, S, 0);
+  gl.enableVertexAttribArray(loc.aCol);  gl.vertexAttribPointer(loc.aCol,  3, gl.FLOAT, false, S, 12);
+  gl.enableVertexAttribArray(loc.aMeta); gl.vertexAttribPointer(loc.aMeta, 4, gl.FLOAT, false, S, 24);
+}
+
+// 2D Water Ripples & Soft Caustic Shimmer Overlay
+const ripples = [];
+function addRipple(x, y, maxR = 140, col = 'rgba(135, 220, 235, 0.32)') {
+  ripples.push({ x, y, r: 8, maxR, life: 1.0, col });
+}
+
+let W, H, DPR;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = ui.width = W * DPR;
+  cv.height = ui.height = H * DPR;
+  gl.viewport(0, 0, cv.width, cv.height);
+}
+addEventListener('resize', resize); resize();
+
+const mouse = { x: 0, y: 0, tx: 0, ty: 0 };
+addEventListener('pointermove', e => { mouse.tx = e.clientX / W * 2 - 1; mouse.ty = e.clientY / H * 2 - 1; });
+addEventListener('pointerdown', e => {
+  addRipple(e.clientX * DPR, e.clientY * DPR, 190 * DPR, 'rgba(165, 235, 245, 0.42)');
+});
+let paused = false, t = 0, last = performance.now(), nextRip = 0;
+addEventListener('keydown', e => { if (e.key === ' ') { paused = !paused; e.preventDefault(); } });
+
+function drawRipples(dt, R, asp, F) {
+  ctx.clearRect(0, 0, ui.width, ui.height);
+  if (!paused && t >= nextRip) {
+    nextRip = t + 0.55;
+    for (let id = 0; id < 2; id++) {
+      const th = t * 0.44 + id * Math.PI;
+      const wp = [0.70 * Math.cos(th), 0, 0.70 * Math.sin(th)];
+      const qx = R[0] * wp[0] + R[3] * wp[1] + R[6] * wp[2];
+      const qy = R[1] * wp[0] + R[4] * wp[1] + R[7] * wp[2];
+      const qz = R[2] * wp[0] + R[5] * wp[1] + R[8] * wp[2];
+      const w = 5.2 - qz;
+      const sx = (0.5 + 0.5 * (qx * F / asp) / w) * ui.width;
+      const sy = (0.5 - 0.5 * ((qy - 0.05) * F) / w) * ui.height;
+      addRipple(sx, sy, 120 * DPR, id === 0 ? 'rgba(205, 235, 255, 0.24)' : 'rgba(235, 190, 125, 0.20)');
+    }
+  }
+  ctx.save();
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const rp = ripples[i];
+    if (!paused) {
+      rp.r += 58 * DPR * dt;
+      rp.life -= 0.48 * dt;
+    }
+    if (rp.life <= 0) { ripples.splice(i, 1); continue; }
+    ctx.globalAlpha = clamp(rp.life) * 0.7;
+    ctx.strokeStyle = rp.col;
+    ctx.lineWidth = 1.4 * DPR;
+    ctx.beginPath();
+    ctx.ellipse(rp.x, rp.y, rp.r, rp.r * 0.56, 0, 0, TAU);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function frameLoop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused) t += dt;
+  mouse.x += (mouse.tx - mouse.x) * 0.05; mouse.y += (mouse.ty - mouse.y) * 0.05;
+  // angled top-down view over the Yin-Yang koi pond
+  const ay = Math.sin(t * 0.14) * 0.15 + mouse.x * 0.35;
+  const ax = 1.02 + Math.sin(t * 0.19) * 0.04 + mouse.y * 0.25;
+  const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
+  const R = [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy];
+  const asp = cv.width / cv.height;
+  const F = Math.min(5.2 / 2.9, 5.2 * asp / 2.9);
+
+  gl.depthMask(true);
+  gl.clearColor(0.01, 0.04, 0.07, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+  gl.uniformMatrix3fv(U.uR, false, R);
+  gl.uniform1f(U.uT, t); gl.uniform1f(U.uAsp, asp); gl.uniform1f(U.uF, F);
+  gl.uniform1f(U.uPs, Math.max(1.8, Math.min(cv.height, cv.width * 1.2) / 900 * 2.8));
+
+  gl.disable(gl.BLEND); gl.depthMask(true);
+  gl.uniform1f(U.uMode, 0); gl.uniform1f(U.uAlpha, 1.0);
+  bind(B.fish); gl.drawArrays(gl.POINTS, 0, B.fish.n);
+
+  gl.uniform1f(U.uMode, 2); gl.uniform1f(U.uAlpha, 0.92);
+  bind(B.world); gl.drawArrays(gl.POINTS, 0, B.world.n);
+
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  gl.uniform1f(U.uMode, 1); gl.uniform1f(U.uAlpha, 0.65);
+  bind(B.hair); gl.drawArrays(gl.LINES, 0, B.hair.n);
+
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+  gl.uniform1f(U.uMode, 3); gl.uniform1f(U.uAlpha, 0.60);
+  bind(B.dust); gl.drawArrays(gl.POINTS, 0, B.dust.n);
+
+  drawRipples(dt, R, asp, F);
+  requestAnimationFrame(frameLoop);
+}
+requestAnimationFrame(frameLoop);
+</script>
+</body>
+</html>

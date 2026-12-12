@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Happy Birthday ♥</title>
+<style>
+  html,body{margin:0;height:100%;background:#040108;overflow:hidden;user-select:none}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #ui{pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="ui"></canvas>
+<script>
+
+const TAU = Math.PI * 2;
+const cv = document.getElementById('gl');
+const gl = cv.getContext('webgl', { antialias: true, alpha: false, preserveDrawingBuffer: true });
+const ui = document.getElementById('ui');
+const ctx = ui.getContext('2d');
+
+const params = new URLSearchParams(location.search);
+let wishName = (params.get('name') || '').trim();
+
+let _s = 20261215;
+function rand() { _s = (_s * 1664525 + 1013904223) >>> 0; return _s / 4294967296; }
+const rnd = (a, b) => a + rand() * (b - a);
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const smooth = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); };
+const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+
+const LIGHT = norm([-0.42, 0.65, 0.64]);
+const PTS = [], CONN = [], DUST = [], ECHO = [];
+const rimSamples = [];
+
+function put(arr, p, c, orig, seed, size) {
+  arr.push(p[0], p[1], p[2], c[0], c[1], c[2], orig[0], orig[1], orig[2], seed, size);
+}
+
+const C = {
+  ruby:    [0.48, 0.015, 0.16],
+  crimson: [0.96, 0.07, 0.34],
+  hotPink: [1.00, 0.25, 0.58],
+  blush:   [1.00, 0.68, 0.84],
+  gold:    [1.00, 0.85, 0.44],
+  cream:   [1.00, 0.95, 0.90],
+  star:    [0.86, 0.84, 1.00],
+};
+
+function heartXY(th) {
+  const s = Math.sin(th);
+  const x = 16 * s * s * s;
+  const y = 13 * Math.cos(th) - 5 * Math.cos(2 * th) - 2 * Math.cos(3 * th) - Math.cos(4 * th);
+  return [x / 14.2, (y + 2.4) / 14.2];
+}
+
+function buildHeartScene() {
+  // 1. Volumetric 3D puffed cushion heart + luminous double rim
+  const N_SHELL = 70000;
+  for (let i = 0; i < N_SHELL; i++) {
+    const th = rnd(0, TAU);
+    const [hx, hy] = heartXY(th);
+    const isRim = i < 18000;
+    const isInnerRim = i >= 18000 && i < 24000;
+    const s = isRim ? rnd(0.95, 1.02) : isInnerRim ? rnd(0.80, 0.85) : Math.pow(rand(), 0.48);
+    const side = rand() < 0.5 ? -1 : 1;
+    const dome = isRim ? rnd(-0.04, 0.04) : side * 0.42 * Math.sqrt(Math.max(0, 1 - s * s));
+    const px = s * hx + rnd(-0.008, 0.008);
+    const py = s * hy + rnd(-0.008, 0.008);
+    const pz = dome + rnd(-0.008, 0.008);
+
+    const n = norm([px * 0.55, py * 0.45, pz * 1.4]);
+    const diff = Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]);
+    let c = mix3(C.ruby, C.crimson, smooth(0.12, 0.76, s));
+    c = mix3(c, C.hotPink, smooth(0.58, 0.96, s) * 0.85);
+    c = mix3(c, C.blush, smooth(0.88, 1.02, s) * 0.70);
+    if (isInnerRim) c = mix3(c, C.gold, 0.45);
+    if (isRim && rand() < 0.25) c = mix3(c, C.gold, 0.78);
+
+    // velvety darker core behind the typography so text reads effortlessly
+    const centerMask = 0.48 + 0.52 * smooth(0.16, 0.70, s);
+    let sh = (0.34 + 0.78 * diff) * centerMask * rnd(0.85, 1.15);
+    if (rand() < 0.038) sh *= 1.48;
+    c = c.map(v => Math.min(1, v * sh));
+
+    const sa = th + rnd(-1.5, 1.5) + s * 4.2;
+    const sr = rnd(1.8, 3.8);
+    const orig = [sr * Math.cos(sa), rnd(-2.2, 2.2), sr * Math.sin(sa)];
+    put(PTS, [px, py, pz], c, orig, rand(), isRim ? rnd(1.05, 1.5) : rnd(0.82, 1.15));
+    if (isRim && i % 6 === 0) rimSamples.push([px, py, pz]);
+  }
+
+  // 2. Two tilted orbiting stardust rings around the heart
+  for (let rIdx = 0; rIdx < 2; rIdx++) {
+    const tiltX = rIdx ? -0.44 : 0.36;
+    const tiltZ = rIdx ? 0.34 : -0.28;
+    const cx = Math.cos(tiltX), sx = Math.sin(tiltX);
+    const cz = Math.cos(tiltZ), sz = Math.sin(tiltZ);
+    for (let i = 0; i < 3600; i++) {
+      const a = rnd(0, TAU);
+      const rad = (rIdx ? 1.48 : 1.33) + rnd(-0.04, 0.04);
+      let x = rad * Math.cos(a), y = rnd(-0.025, 0.025), z = rad * Math.sin(a);
+      const y1 = cx * y - sx * z, z1 = sx * y + cx * z;
+      const x2 = cz * x - sz * y1, y2 = sz * x + cz * y1;
+      const col = rand() < 0.42 ? C.gold : mix3(C.hotPink, C.blush, rand());
+      const orig = [x2 * 2.2, y2 * 2.2, z1 * 2.2];
+      put(PTS, [x2, y2, z1], col.map(v => v * rnd(0.75, 1.0)), orig, rand(), rnd(0.7, 1.35));
+    }
+  }
+
+  // 3. Expanding heartbeat echo heart wave
+  for (let i = 0; i < 2400; i++) {
+    const th = (i / 2400) * TAU + rnd(-0.004, 0.004);
+    const [hx, hy] = heartXY(th);
+    const col = i % 3 === 0 ? C.gold : C.hotPink;
+    put(ECHO, [hx, hy, rnd(-0.03, 0.03)], col, [hx, hy, 0], rand(), rnd(1.1, 1.9));
+  }
+
+  // 4. Delicate gossamer rim threads
+  for (let i = 0; i < 1800; i++) {
+    const a = rimSamples[rand() * rimSamples.length | 0];
+    const b = rimSamples[(rand() * rimSamples.length) | 0];
+    const dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (dist < 0.18 || dist > 0.72) continue;
+    const g = rnd(0.25, 0.78);
+    const col = [g, g * 0.52, g * 0.74];
+    put(CONN, a, col, a, rand(), 1);
+    put(CONN, b, col, b, rand(), 1);
+  }
+
+  // 5. Floating golden, blush & starlight bokeh dust motes
+  for (let i = 0; i < 620; i++) {
+    const isStar = i < 160;
+    const p = isStar ? [rnd(-3.2, 3.2), rnd(-2.4, 2.4), rnd(-2.4, -0.6)] : [rnd(-2.2, 2.2), rnd(-1.8, 1.8), rnd(-1.2, 1.2)];
+    const drift = isStar ? [0, 0, 0] : [rnd(-0.08, 0.08), rnd(0.06, 0.24), rnd(-0.06, 0.06)];
+    const col = isStar ? mix3(C.star, C.gold, rand() * 0.4) : (rand() < 0.45 ? C.gold : mix3(C.hotPink, C.cream, rand()));
+    put(DUST, p, col, drift, rand(), isStar ? rnd(0.7, 1.4) : rnd(0.9, 2.6));
+  }
+}
+buildHeartScene();
+
+const VS = `
+attribute vec3 aPos, aCol, aOrig; attribute vec2 aSF;
+uniform mat3 uR; uniform float uT, uBuild, uBeat, uEcho, uF, uAsp, uPs, uAlpha, uMode;
+varying vec4 vC; varying float vMode;
+vec3 flow(vec3 p, float t){
+  return vec3(
+    sin(p.y*2.0 + t*0.65) + 0.5*sin(p.z*3.0 + p.x*1.4 + t*0.4),
+    sin(p.x*2.2 + t*0.55 + 1.5) + 0.5*sin(p.z*2.6 - t*0.45 + p.y*1.0),
+    sin(p.x*2.8 + p.y*1.2 + t*0.5) + 0.5*sin(p.y*2.4 - t*0.5));
+}
+void main(){
+  float s = aSF.x, sz = aSF.y;
+  vec3 p = aPos;
+  if (uMode > 2.5) {
+    vMode = 1.0;
+    p *= (1.0 + uEcho * 0.45);
+    p += 0.02 * flow(p, uT);
+    vec3 q = uR * p;
+    float w = 5.4 - q.z;
+    gl_Position = vec4(q.x*uF/uAsp, q.y*uF, (-q.z*0.15)*w, w);
+    gl_PointSize = (uPs * 1.5 * sz) * 5.4 / w;
+    float fade = (1.0 - uEcho) * (1.0 - uEcho);
+    vC = vec4(aCol, uAlpha * fade);
+    return;
+  }
+  vMode = uMode;
+  if (uMode > 0.5 && uMode < 1.5) {
+    p += aOrig * sin(uT * 0.55 + s * 22.0);
+    p += 0.08 * flow(p * 1.3, uT * 0.8);
+    vec3 q = uR * p;
+    float w = 5.4 - q.z;
+    gl_Position = vec4(q.x*uF/uAsp, q.y*uF, (-q.z*0.15)*w, w);
+    gl_PointSize = (uPs * 1.9 * sz) * 5.4 / w;
+    float pulse = 0.35 + 0.65 * sin(uT * 1.8 + s * 40.0);
+    vC = vec4(aCol, uAlpha * pulse);
+    return;
+  }
+  float b = clamp((uBuild - s * 0.35) / 0.65, 0.0, 1.0);
+  b = b * b * (3.0 - 2.0 * b);
+  p = mix(aOrig, aPos, b);
+  p *= (1.0 + uBeat * 0.055 * b);
+  p += (0.026 + 0.05 * (1.0 - b)) * flow(p, uT);
+  p += 0.004 * vec3(sin(uT*2.4 + s*80.0), cos(uT*2.8 + s*65.0), sin(uT*1.9 + s*50.0));
+  vec3 q = uR * p;
+  float w = 5.4 - q.z;
+  gl_Position = vec4(q.x*uF/uAsp, q.y*uF, (-q.z*0.15)*w, w);
+  gl_PointSize = (uPs * sz * (0.45 + 0.55 * b)) * 5.4 / w;
+  float shimmer = 0.86 + 0.14 * sin(uT * 2.5 + s * 50.0);
+  vC = vec4(aCol * shimmer * (1.0 + uBeat * 0.18) * (0.35 + 0.65 * b), uAlpha);
+}`;
+const FS = `
+precision mediump float;
+varying vec4 vC; varying float vMode;
+void main(){
+  if (vMode < 0.5) {
+    vec2 d = gl_PointCoord - 0.5;
+    if (dot(d, d) > 0.25) discard;
+    gl_FragColor = vC;
+  } else if (vMode < 1.5) {
+    float r = length(gl_PointCoord - 0.5) * 2.0;
+    if (r > 1.0) discard;
+    float soft = pow(1.0 - r, 2.1);
+    gl_FragColor = vec4(vC.rgb, vC.a * soft);
+  } else {
+    gl_FragColor = vC;
+  }
+}`;
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+const loc = {}; for (const n of ['aPos', 'aCol', 'aOrig', 'aSF']) loc[n] = gl.getAttribLocation(prog, n);
+const U = {}; for (const n of ['uR', 'uT', 'uBuild', 'uBeat', 'uEcho', 'uF', 'uAsp', 'uPs', 'uAlpha', 'uMode']) U[n] = gl.getUniformLocation(prog, n);
+
+function buf(arr) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW); return { b, n: arr.length / 11 }; }
+const B = { pts: buf(PTS), conn: buf(CONN), dust: buf(DUST), echo: buf(ECHO) };
+function bind(o) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, o.b); const S = 44;
+  gl.enableVertexAttribArray(loc.aPos);  gl.vertexAttribPointer(loc.aPos,  3, gl.FLOAT, false, S, 0);
+  gl.enableVertexAttribArray(loc.aCol);  gl.vertexAttribPointer(loc.aCol,  3, gl.FLOAT, false, S, 12);
+  gl.enableVertexAttribArray(loc.aOrig); gl.vertexAttribPointer(loc.aOrig, 3, gl.FLOAT, false, S, 24);
+  gl.enableVertexAttribArray(loc.aSF);   gl.vertexAttribPointer(loc.aSF,   2, gl.FLOAT, false, S, 36);
+}
+
+// 2D overlay: floating hearts, confetti ribbons, heart fireworks, foil-shimmer text
+const floatHearts = Array.from({ length: 26 }, (_, i) => ({
+  x: Math.random(), y: Math.random(),
+  vy: 0.035 + Math.random() * 0.065,
+  sz: 10 + Math.random() * 14,
+  ph: Math.random() * TAU,
+  col: ['#ff4d8d', '#ff85b3', '#ffd166', '#ff2e6e'][i % 4],
+  a: 0.22 + Math.random() * 0.40,
+}));
+
+const confetti = Array.from({ length: 42 }, (_, i) => ({
+  x: Math.random(), y: Math.random(),
+  vy: 0.05 + Math.random() * 0.08,
+  w: 4 + Math.random() * 6, h: 3 + Math.random() * 4,
+  ph: Math.random() * TAU, spin: 2 + Math.random() * 4,
+  col: ['#ffd166', '#ff6b9d', '#ff9ebb', '#c77dff', '#ffe8d6'][i % 5],
+}));
+
+const bursts = [];
+function spawnBurst(nx, ny, count = 34, heartShape = false) {
+  const cols = ['#ff4d8d', '#ffd166', '#ff85b3', '#fff0f6', '#ff2e6e', '#c77dff'];
+  for (let i = 0; i < count; i++) {
+    let vx, vy;
+    if (heartShape) {
+      const a = (i / count) * TAU;
+      const s = Math.sin(a);
+      vx = 16 * s * s * s * 11;
+      vy = -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) * 11 - 20;
+    } else {
+      const a = Math.random() * TAU, sp = 70 + Math.random() * 240;
+      vx = Math.cos(a) * sp; vy = Math.sin(a) * sp - 45;
+    }
+    bursts.push({
+      x: nx, y: ny, vx, vy,
+      life: 1.0, decay: 0.58 + Math.random() * 0.55,
+      sz: 3 + Math.random() * 5.5,
+      heart: heartShape ? (i % 2 === 0) : (i % 3 === 0),
+      col: cols[i % cols.length],
+    });
+  }
+}
+
+let W, H, DPR;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = ui.width = W * DPR;
+  cv.height = ui.height = H * DPR;
+  gl.viewport(0, 0, cv.width, cv.height);
+}
+addEventListener('resize', resize); resize();
+
+const mouse = { x: 0, y: 0, tx: 0, ty: 0 };
+addEventListener('pointermove', e => { mouse.tx = e.clientX / W * 2 - 1; mouse.ty = e.clientY / H * 2 - 1; });
+addEventListener('pointerdown', e => {
+  spawnBurst(e.clientX * DPR, e.clientY * DPR, 36, Math.random() < 0.45);
+});
+let paused = false, t = 0, last = performance.now(), burstDone = false;
+addEventListener('keydown', e => {
+  if (e.key === ' ') { paused = !paused; e.preventDefault(); }
+  if (e.key === 'r' || e.key === 'R') { t = 0; burstDone = false; }
+  if (e.key === 'f' || e.key === 'F') {
+    spawnBurst(rnd(0.25, 0.75) * ui.width, rnd(0.25, 0.65) * ui.height, 40, true);
+  }
+  if (e.key === 'n' || e.key === 'N') {
+    const val = prompt('Enter birthday name (leave empty for default):', wishName);
+    if (val !== null) wishName = val.trim();
+  }
+});
+
+function heartbeat(time) {
+  const p = (time * 1.05) % 1.0;
+  const b1 = Math.exp(-Math.pow((p - 0.14) / 0.055, 2));
+  const b2 = 0.65 * Math.exp(-Math.pow((p - 0.30) / 0.065, 2));
+  return b1 + b2;
+}
+
+function drawUI(dt, time, beat) {
+  ctx.clearRect(0, 0, ui.width, ui.height);
+  ctx.save();
+
+  // gently rising translucent hearts
+  for (const h of floatHearts) {
+    if (!paused) h.y -= h.vy * dt;
+    if (h.y < -0.06) { h.y = 1.06; h.x = Math.random(); }
+    const x = (h.x + 0.018 * Math.sin(time * 1.1 + h.ph)) * ui.width;
+    const y = h.y * ui.height;
+    ctx.globalAlpha = h.a * smooth(0.4, 1.5, time);
+    ctx.fillStyle = h.col;
+    ctx.font = `${Math.round(h.sz * DPR)}px Georgia, serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('♥', x, y);
+  }
+
+  // soft falling confetti ribbons after heart builds
+  const confA = smooth(2.1, 3.3, time);
+  if (confA > 0) {
+    for (const c of confetti) {
+      if (!paused) c.y += c.vy * dt;
+      if (c.y > 1.05) { c.y = -0.05; c.x = Math.random(); }
+      const x = (c.x + 0.02 * Math.sin(time * 1.4 + c.ph)) * ui.width;
+      const y = c.y * ui.height;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(time * c.spin + c.ph);
+      ctx.scale(Math.cos(time * c.spin * 1.3 + c.ph), 1);
+      ctx.globalAlpha = 0.55 * confA;
+      ctx.fillStyle = c.col;
+      ctx.fillRect(-c.w * DPR * 0.5, -c.h * DPR * 0.5, c.w * DPR, c.h * DPR);
+      ctx.restore();
+    }
+  }
+
+  // firework / click bursts
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    const b = bursts[i];
+    if (!paused) {
+      b.x += b.vx * DPR * dt * 0.55;
+      b.y += b.vy * DPR * dt * 0.55;
+      b.vy += 170 * dt;
+      b.vx *= (1 - 0.8 * dt);
+      b.life -= b.decay * dt;
+    }
+    if (b.life <= 0) { bursts.splice(i, 1); continue; }
+    ctx.globalAlpha = clamp(b.life);
+    ctx.fillStyle = b.col;
+    if (b.heart) {
+      ctx.font = `${Math.round(b.sz * 2.4 * DPR)}px Georgia, serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('♥', b.x, b.y);
+    } else {
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.sz * DPR * 0.5, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  // glowing foil-shimmer birthday typography inside the 3D heart
+  const textAlpha = smooth(1.5, 2.7, time);
+  if (textAlpha > 0) {
+    const s = Math.min(ui.width, ui.height) / 960;
+    const cx = ui.width * 0.5, cy = ui.height * 0.49;
+    const pop = (0.86 + 0.14 * smooth(1.5, 2.6, time)) * (1.0 + beat * 0.025);
+    ctx.translate(cx, cy);
+    ctx.scale(pop, pop);
+
+    ctx.globalAlpha = textAlpha;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // decorative top sparkle flourish
+    ctx.shadowColor = 'rgba(255, 209, 102, 0.85)';
+    ctx.shadowBlur = 14 * s;
+    ctx.fillStyle = '#ffd166';
+    ctx.font = `${Math.round(16 * s)}px Georgia, serif`;
+    ctx.fillText('✦  ♥  ✦', 0, -82 * s);
+
+    // animated foil shimmer gradient
+    const shift = Math.sin(time * 1.4) * 90 * s;
+    const grad = ctx.createLinearGradient(-180 * s + shift, -45 * s, 180 * s + shift, 45 * s);
+    grad.addColorStop(0.0, '#ffe5ec');
+    grad.addColorStop(0.35, '#ffd166');
+    grad.addColorStop(0.55, '#fff9f0');
+    grad.addColorStop(0.75, '#ffb3c6');
+    grad.addColorStop(1.0, '#ffd166');
+
+    ctx.shadowColor = 'rgba(255, 60, 130, 0.90)';
+    ctx.shadowBlur = 24 * s;
+    ctx.fillStyle = grad;
+    ctx.font = `700 ${Math.round(46 * s)}px Georgia, "Times New Roman", serif`;
+    ctx.fillText('HAPPY', 0, -40 * s);
+    ctx.fillText('BIRTHDAY', 0, 12 * s);
+
+    const subAlpha = smooth(2.1, 3.1, time);
+    ctx.globalAlpha = subAlpha;
+    ctx.shadowColor = 'rgba(255, 190, 120, 0.70)';
+    ctx.shadowBlur = 12 * s;
+    ctx.fillStyle = '#fff0f5';
+    ctx.font = `italic ${Math.round(20 * s)}px Georgia, serif`;
+    const sub = wishName ? `Wishing you endless joy, ${wishName} ♥` : 'Stay Blessed & Keep Smiling ♥';
+    ctx.fillText(sub, 0, 66 * s);
+
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 0.36 * subAlpha;
+    ctx.fillStyle = '#e0bfd2';
+    ctx.font = `${Math.round(13 * s)}px system-ui, -apple-system, sans-serif`;
+    ctx.fillText('tap for heart fireworks · f firework · n set name · space pause · r replay', 0, ui.height * 0.45);
+  }
+  ctx.restore();
+}
+
+function frameLoop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused) t += dt;
+  const build = smooth(0.1, 2.3, t);
+  if (!burstDone && t > 2.25) {
+    burstDone = true;
+    spawnBurst(ui.width * 0.5, ui.height * 0.48, 46, true);
+  }
+  const beat = build > 0.9 ? heartbeat(t) : 0.0;
+  const echo = build > 0.9 ? ((t * 1.05) % 1.0) : 0.0;
+
+  mouse.x += (mouse.tx - mouse.x) * 0.05; mouse.y += (mouse.ty - mouse.y) * 0.05;
+  const ay = Math.sin(t * 0.45) * 0.22 + mouse.x * 0.42;
+  const ax = Math.sin(t * 0.32 + 1) * 0.06 + mouse.y * 0.24;
+  const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
+  const R = [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy];
+  const asp = cv.width / cv.height;
+
+  gl.depthMask(true);
+  gl.clearColor(0.016, 0.004, 0.03, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+  gl.uniformMatrix3fv(U.uR, false, R);
+  gl.uniform1f(U.uT, t); gl.uniform1f(U.uBuild, build);
+  gl.uniform1f(U.uBeat, beat); gl.uniform1f(U.uEcho, echo);
+  gl.uniform1f(U.uAsp, asp);
+  gl.uniform1f(U.uF, Math.min(5.4 / 2.6, 5.4 * asp / 2.6));
+  gl.uniform1f(U.uPs, Math.max(1.8, Math.min(cv.height, cv.width * 1.2) / 900 * 2.8));
+
+  gl.disable(gl.BLEND); gl.depthMask(true);
+  gl.uniform1f(U.uMode, 0); gl.uniform1f(U.uAlpha, 1.0);
+  bind(B.pts); gl.drawArrays(gl.POINTS, 0, B.pts.n);
+
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  gl.uniform1f(U.uMode, 2); gl.uniform1f(U.uAlpha, 0.14 * build);
+  bind(B.conn); gl.drawArrays(gl.LINES, 0, B.conn.n);
+
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+  if (build > 0.9) {
+    gl.uniform1f(U.uMode, 3); gl.uniform1f(U.uAlpha, 0.48);
+    bind(B.echo); gl.drawArrays(gl.POINTS, 0, B.echo.n);
+  }
+  gl.uniform1f(U.uMode, 1); gl.uniform1f(U.uAlpha, 0.68);
+  bind(B.dust); gl.drawArrays(gl.POINTS, 0, B.dust.n);
+
+  drawUI(dt, t, beat);
+  requestAnimationFrame(frameLoop);
+}
+requestAnimationFrame(frameLoop);
+</script>
+</body>
+</html>

@@ -7,7 +7,7 @@ n=36
 h=0
 for i in range (460):
     c=colorsys.hsv_to_rgb(h,1,0.9)
-    h+=1/n
+    h+=1
     t.color(c)
     t.left(145)
     for i in range (5):
